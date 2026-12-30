@@ -15,6 +15,7 @@
     <sys:String x:Key="Str_SummaryFormat">共 {0} 个托盘图标 · 已隐藏 {1} 个</sys:String>
     <sys:String x:Key="Str_SummaryDisconnected">尚未连接到 Explorer，请点击“刷新”重试</sys:String>
     <sys:String x:Key="Str_SummaryAttachFailed">无法挂载到 Explorer 任务栏（请确认未被安全软件拦截）</sys:String>
+    <sys:String x:Key="Str_SummaryAttachFailedMotw">TrayHook.dll 被 Windows 下载锁定，请右键文件 → 属性 → 勾选“解除锁定”后重试</sys:String>
 
     <sys:String x:Key="Str_FilterAll">全部</sys:String>
     <sys:String x:Key="Str_FilterVisible">显示中</sys:String>

@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <sddl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -94,9 +95,50 @@ static UINT                 g_msgDispatch = 0;
 static std::atomic<bool>    g_installed{ false };
 static std::atomic<bool>    g_stopping{ false };
 static std::atomic<bool>    g_unloadStarted{ false };
+static std::atomic<bool>    g_loadedViaRemoteThread{ false };
 static std::atomic<uint32_t> g_observedCbData{ SHELLTRAY_EXT_SIZE };
 static HANDLE               g_stopEvent = nullptr;
 static HANDLE               g_pipeThread = nullptr;
+
+static std::mutex           g_diagMutex;
+
+static void WriteHookDiag(const char* stage, DWORD err = 0, bool truncate = false) {
+    std::lock_guard<std::mutex> lock(g_diagMutex);
+    wchar_t tempDir[MAX_PATH] = {};
+    DWORD len = GetTempPathW(_countof(tempDir), tempDir);
+    if (len == 0 || len >= _countof(tempDir)) return;
+    std::wstring path = std::wstring(tempDir) + L"TrayCleaner_hook.log";
+
+    HANDLE hFile = CreateFileW(
+        path.c_str(),
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        truncate ? CREATE_ALWAYS : OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) return;
+
+    if (!truncate) {
+        SetFilePointer(hFile, 0, nullptr, FILE_END);
+    }
+
+    SYSTEMTIME st = {};
+    GetLocalTime(&st);
+    char line[320] = {};
+    int n = snprintf(line, sizeof(line),
+        "[%02u:%02u:%02u.%03u] pid=%lu tid=%lu %s (err=%lu)\r\n",
+        st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+        static_cast<unsigned long>(GetCurrentProcessId()),
+        static_cast<unsigned long>(GetCurrentThreadId()),
+        stage,
+        static_cast<unsigned long>(err));
+    if (n > 0) {
+        DWORD written = 0;
+        WriteFile(hFile, line, static_cast<DWORD>(n), &written, nullptr);
+    }
+    CloseHandle(hFile);
+}
 
 static std::mutex           g_mutex;
 static std::vector<IconRecord> g_icons;
@@ -429,6 +471,7 @@ static DWORD WINAPI UnloadThreadProc(LPVOID) {
         g_stopEvent = nullptr;
     }
     Sleep(200);
+    g_loadedViaRemoteThread.store(false);
     HMODULE self = g_pinnedModule;
     g_pinnedModule = nullptr;
     if (self) {
@@ -953,7 +996,26 @@ static bool WritePipeAllOverlapped(HANDLE hPipe, HANDLE ioEvent, const std::stri
 static DWORD WINAPI PipeServerThreadProc(LPVOID) {
     std::wstring pipeName = GetPipeName();
     HANDLE ioEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!ioEvent) return 1;
+    if (!ioEvent) {
+        WriteHookDiag("PipeServer CreateEventW failed", GetLastError());
+        return 1;
+    }
+
+    PSECURITY_DESCRIPTOR pSD = nullptr;
+    SECURITY_ATTRIBUTES sa = {};
+    SECURITY_ATTRIBUTES* pSA = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;OW)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;ME)",
+            SDDL_REVISION_1, &pSD, nullptr)) {
+        sa.nLength = sizeof(sa);
+        sa.lpSecurityDescriptor = pSD;
+        sa.bInheritHandle = FALSE;
+        pSA = &sa;
+    } else {
+        WriteHookDiag("PipeServer SDDL failed, using default", GetLastError());
+    }
+
+    WriteHookDiag("PipeServer started", 0);
 
     while (!g_stopping.load()) {
         HANDLE hPipe = CreateNamedPipeW(
@@ -964,9 +1026,15 @@ static DWORD WINAPI PipeServerThreadProc(LPVOID) {
             65536,
             65536,
             1000,
-            nullptr);
+            pSA);
 
         if (hPipe == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+            WriteHookDiag("CreateNamedPipeW failed", err);
+            if (pSA != nullptr && err == ERROR_ACCESS_DENIED) {
+                pSA = nullptr;
+                continue;
+            }
             if (WaitForSingleObject(g_stopEvent, 200) == WAIT_OBJECT_0) break;
             continue;
         }
@@ -1013,54 +1081,145 @@ static DWORD WINAPI PipeServerThreadProc(LPVOID) {
     }
 
     CloseHandle(ioEvent);
+    if (pSD) {
+        LocalFree(pSD);
+    }
     return 0;
+}
+
+static bool TryInstallOnTrayThread(HWND hTray) {
+    if (!hTray || !IsWindow(hTray)) return false;
+    if (GetWindowThreadProcessId(hTray, nullptr) != GetCurrentThreadId()) return false;
+
+    bool expected = false;
+    if (!g_installed.compare_exchange_strong(expected, true)) {
+        return true;
+    }
+
+    EnsureMessagesRegistered();
+    WriteHookDiag("TryInstallOnTrayThread entered", 0, true);
+
+    HMODULE self = nullptr;
+    if (g_loadedViaRemoteThread.load()) {
+        // LoadLibraryW via CreateRemoteThread already holds refcount = 1
+        self = g_dllModule;
+    } else {
+        if (!GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                reinterpret_cast<LPCWSTR>(&TryInstallOnTrayThread),
+                &self)) {
+            WriteHookDiag("GetModuleHandleExW failed", GetLastError());
+            g_installed.store(false);
+            return false;
+        }
+    }
+
+    g_pinnedModule = self;
+    g_hTrayWnd = hTray;
+    g_stopping.store(false);
+    g_unloadStarted.store(false);
+    if (!g_stopEvent) {
+        g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    } else {
+        ResetEvent(g_stopEvent);
+    }
+
+    if (SetWindowSubclass(hTray, &TraySubclassProc, SUBCLASS_ID, 0)) {
+        g_pipeThread = CreateThread(nullptr, 0, PipeServerThreadProc, nullptr, 0, nullptr);
+        if (!g_pipeThread) {
+            WriteHookDiag("CreateThread(PipeServer) failed", GetLastError());
+        } else {
+            WriteHookDiag("SetWindowSubclass + PipeServer OK", 0);
+        }
+        return true;
+    } else {
+        DWORD err = GetLastError();
+        WriteHookDiag("SetWindowSubclass failed", err);
+        g_installed.store(false);
+        g_hTrayWnd = nullptr;
+        if (!g_loadedViaRemoteThread.load() && g_pinnedModule) {
+            HMODULE toFree = g_pinnedModule;
+            g_pinnedModule = nullptr;
+            FreeLibrary(toFree);
+        } else {
+            g_pinnedModule = nullptr;
+        }
+        return false;
+    }
 }
 
 } // namespace TrayHook
 
-extern "C" LRESULT CALLBACK HookProc(int nCode, WPARAM wParam, LPARAM lParam) {
+extern "C" LRESULT CALLBACK HookProc(int nCode, WPARAM, LPARAM) {
     using namespace TrayHook;
-    if (nCode >= 0 && lParam != 0) {
-        EnsureMessagesRegistered();
-        MSG* pmsg = reinterpret_cast<MSG*>(lParam);
-        if (pmsg->message == g_msgInit && !g_installed.load()) {
-            HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr);
-            if (hTray && pmsg->hwnd == hTray) {
-                bool expected = false;
-                if (g_installed.compare_exchange_strong(expected, true)) {
-                    HMODULE self = nullptr;
-                    if (GetModuleHandleExW(
-                            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                            reinterpret_cast<LPCWSTR>(&HookProc),
-                            &self)) {
-                        g_pinnedModule = self;
-                        g_hTrayWnd = hTray;
-                        g_stopping.store(false);
-                        g_unloadStarted.store(false);
-                        if (!g_stopEvent) {
-                            g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-                        } else {
-                            ResetEvent(g_stopEvent);
-                        }
-
-                        if (SetWindowSubclass(hTray, &TraySubclassProc, SUBCLASS_ID, 0)) {
-                            g_pipeThread = CreateThread(nullptr, 0, PipeServerThreadProc, nullptr, 0, nullptr);
-                        } else {
-                            g_installed.store(false);
-                            g_hTrayWnd = nullptr;
-                            if (g_pinnedModule) {
-                                FreeLibrary(g_pinnedModule);
-                                g_pinnedModule = nullptr;
-                            }
-                        }
-                    } else {
-                        g_installed.store(false);
-                    }
-                }
-            }
+    if (nCode >= 0 && !g_installed.load()) {
+        HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr);
+        if (hTray) {
+            TryInstallOnTrayThread(hTray);
         }
     }
-    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    return CallNextHookEx(nullptr, nCode, 0, 0);
+}
+
+extern "C" LRESULT CALLBACK CallWndHookProc(int nCode, WPARAM, LPARAM) {
+    using namespace TrayHook;
+    if (nCode >= 0 && !g_installed.load()) {
+        HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr);
+        if (hTray) {
+            TryInstallOnTrayThread(hTray);
+        }
+    }
+    return CallNextHookEx(nullptr, nCode, 0, 0);
+}
+
+extern "C" DWORD WINAPI BootstrapRemoteThread(LPVOID) {
+    using namespace TrayHook;
+    if (g_installed.load()) return 0;
+
+    g_loadedViaRemoteThread.store(true);
+    WriteHookDiag("BootstrapRemoteThread started", 0, true);
+
+    HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!hTray) {
+        WriteHookDiag("BootstrapRemoteThread Shell_TrayWnd not found", GetLastError());
+        return 1;
+    }
+
+    DWORD trayTid = GetWindowThreadProcessId(hTray, nullptr);
+    if (trayTid == 0) {
+        WriteHookDiag("BootstrapRemoteThread trayTid==0", GetLastError());
+        return 2;
+    }
+
+    HHOOK hHook = SetWindowsHookExW(WH_CALLWNDPROC, &CallWndHookProc, g_dllModule, trayTid);
+    if (!hHook) {
+        DWORD err = GetLastError();
+        WriteHookDiag("BootstrapRemoteThread WH_CALLWNDPROC failed", err);
+        hHook = SetWindowsHookExW(WH_GETMESSAGE, &HookProc, g_dllModule, trayTid);
+        if (!hHook) {
+            WriteHookDiag("BootstrapRemoteThread WH_GETMESSAGE failed", GetLastError());
+            return 3;
+        }
+    }
+
+    DWORD_PTR res = 0;
+    SendMessageTimeoutW(hTray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1500, &res);
+
+    if (!g_installed.load()) {
+        PostMessageW(hTray, WM_NULL, 0, 0);
+        for (int i = 0; i < 20 && !g_installed.load(); ++i) {
+            Sleep(50);
+            SendMessageTimeoutW(hTray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 500, &res);
+        }
+    }
+
+    UnhookWindowsHookEx(hHook);
+    if (!g_installed.load()) {
+        WriteHookDiag("BootstrapRemoteThread install did not fire", 0);
+        g_loadedViaRemoteThread.store(false);
+        return 4;
+    }
+    return 0;
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {

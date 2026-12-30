@@ -177,12 +177,17 @@ public partial class MainWindow : Window
         {
             ConnectionState.Connected => LocalizationService.Format("Str_SummaryFormat", total, hidden),
             ConnectionState.Connecting => LocalizationService.Get("Str_SummaryConnecting"),
-            ConnectionState.Failed => LocalizationService.Get("Str_SummaryAttachFailed"),
+            ConnectionState.Failed => !string.IsNullOrEmpty(_lastErrorMessage)
+                ? _lastErrorMessage
+                : LocalizationService.Get("Str_SummaryAttachFailed"),
             ConnectionState.Error => !string.IsNullOrEmpty(_lastErrorMessage)
                 ? _lastErrorMessage
                 : LocalizationService.Get("Str_SummaryDisconnected"),
             _ => LocalizationService.Get("Str_SummaryDisconnected")
         };
+        SummaryText.ToolTip = (_connState is ConnectionState.Failed or ConnectionState.Error) && !string.IsNullOrEmpty(_app.HookInjector.LastAttachResult.Diagnostic)
+            ? _app.HookInjector.LastAttachResult.Diagnostic
+            : null;
 
         bool isEmpty = _filteredItems.Count == 0;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
@@ -236,7 +241,11 @@ public partial class MainWindow : Window
             var attached = await _app.HookInjector.EnsureAttachedAsync();
             if (!attached)
             {
-                SetConnectionState(ConnectionState.Failed);
+                var res = _app.HookInjector.LastAttachResult;
+                var msg = res.HasZoneIdentifier
+                    ? LocalizationService.Get("Str_SummaryAttachFailedMotw")
+                    : $"{LocalizationService.Get("Str_SummaryAttachFailed")}  [{res.Diagnostic}]";
+                SetConnectionState(ConnectionState.Failed, msg);
                 return;
             }
 
@@ -258,8 +267,13 @@ public partial class MainWindow : Window
                 if (msgTaskbar != 0)
                 {
                     SendNotifyMessageW(HwndBroadcast, msgTaskbar, IntPtr.Zero, IntPtr.Zero);
-                    await Task.Delay(500);
+                    await Task.Delay(Win10TrayEnumerator.IsSupportedOs ? 500 : 800);
                     live = await _app.PipeClient.ListIconsAsync();
+                    if (!Win10TrayEnumerator.IsSupportedOs && live.Count(i => i.Pid != ownPid) == 0)
+                    {
+                        await Task.Delay(700);
+                        live = await _app.PipeClient.ListIconsAsync();
+                    }
                 }
             }
 

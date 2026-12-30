@@ -68,16 +68,25 @@ public sealed class PipeClient
         return await reader.ReadLineAsync(ct).ConfigureAwait(false);
     }
 
+    public string LastPingError { get; private set; } = string.Empty;
+
     public async Task<PingResult?> PingAsync(int timeoutMs = 400, CancellationToken ct = default)
     {
         try
         {
             var resp = await SendRawAsync(new { cmd = "PING" }, timeoutMs, ct).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(resp)) return null;
-            return JsonSerializer.Deserialize<PingResult>(resp, JsonOptions);
+            if (string.IsNullOrEmpty(resp))
+            {
+                LastPingError = "Empty pipe response";
+                return null;
+            }
+            var parsed = JsonSerializer.Deserialize<PingResult>(resp, JsonOptions);
+            LastPingError = parsed is { Ok: true } ? string.Empty : $"Invalid ping response: {resp}";
+            return parsed;
         }
-        catch
+        catch (Exception ex)
         {
+            LastPingError = $"{ex.GetType().Name}: {ex.Message}";
             return null;
         }
     }

@@ -1,3 +1,5 @@
 LIBRARY TrayHook
 EXPORTS
     HookProc
+    CallWndHookProc
+    BootstrapRemoteThread

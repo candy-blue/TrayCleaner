@@ -163,15 +163,15 @@ internal static class Program
                 Console.WriteLine("[INFO] Windows 11 22H2+ detected, skipping Win10 ITrayNotify enumeration");
             }
 
-            // 2. Inject TrayHook.dll and verify PING
-            attached = injector.EnsureAttachedAsync(dllPath).GetAwaiter().GetResult();
+            // 2. Inject TrayHook.dll via Stage 1 (Auto -> WH_CALLWNDPROC) and verify PING
+            attached = injector.EnsureAttachedWithModeAsync(AttachMode.Auto, dllPath).GetAwaiter().GetResult();
             if (!attached)
             {
-                Console.WriteLine("[FAIL] Failed to inject TrayHook.dll or connect to pipe");
+                Console.WriteLine($"[FAIL] Failed to inject TrayHook.dll or connect to pipe: {injector.LastAttachResult.Diagnostic}");
                 return 2;
             }
             var ping = pipe.PingAsync(1000).GetAwaiter().GetResult();
-            Console.WriteLine($"[PASS] Injected TrayHook.dll and connected to pipe (explorer pid={ping?.Pid}, ver={ping?.Version})");
+            Console.WriteLine($"[PASS] Injected TrayHook.dll via {injector.LastAttachResult.MethodUsed} and connected to pipe (explorer pid={ping?.Pid}, ver={ping?.Version})");
 
             var ownHwnd = unchecked((ulong)dummyWindow.Handle.ToInt64());
 
@@ -373,6 +373,45 @@ internal static class Program
                 return 14;
             }
             Console.WriteLine($"[PASS] explorer.exe remained stable with identical PID {explorerPidAfter} (after 1s post-unload wait)");
+
+            // 8. Verify Stage 3 (CreateRemoteThread fallback) attach + ping + clean unload
+            bool rtAttached = injector.EnsureAttachedWithModeAsync(AttachMode.RemoteThread, dllPath).GetAwaiter().GetResult();
+            if (!rtAttached)
+            {
+                Console.WriteLine($"[FAIL] CreateRemoteThread fallback failed: {injector.LastAttachResult.Diagnostic}");
+                return 21;
+            }
+            var rtPing = pipe.PingAsync(1000).GetAwaiter().GetResult();
+            Console.WriteLine($"[PASS] CreateRemoteThread fallback attached via {injector.LastAttachResult.MethodUsed} (explorer pid={rtPing?.Pid})");
+
+            if (!injector.DetachAsync(unhideAll: true).GetAwaiter().GetResult())
+            {
+                Console.WriteLine("[FAIL] CreateRemoteThread UNINSTALL returned false");
+                return 22;
+            }
+            bool rtUnloaded = false;
+            for (int attempt = 0; attempt < 25; attempt++)
+            {
+                Thread.Sleep(150);
+                if (!IsDllLoadedInProcess(explorerPidBefore, "TrayHook.dll"))
+                {
+                    rtUnloaded = true;
+                    break;
+                }
+            }
+            if (!rtUnloaded)
+            {
+                Console.WriteLine("[FAIL] TrayHook.dll still loaded in explorer.exe after CreateRemoteThread UNINSTALL");
+                return 23;
+            }
+            Thread.Sleep(800);
+            var explorerPidFinal = HookInjector.GetExplorerPid();
+            if (explorerPidFinal != explorerPidBefore)
+            {
+                Console.WriteLine($"[FAIL] explorer.exe PID changed after CreateRemoteThread test! {explorerPidBefore} -> {explorerPidFinal}");
+                return 24;
+            }
+            Console.WriteLine($"[PASS] CreateRemoteThread cleanly detached and unloaded; explorer.exe PID unchanged ({explorerPidFinal})");
 
             return 0;
         }

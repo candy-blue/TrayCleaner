@@ -32,8 +32,8 @@
 
 | 安装包 | 特点 | 适用场景 |
 | :--- | :--- | :--- |
-| `TrayCleaner-v1.0.0-win-x64-standalone.zip` | 内置 .NET 运行时，开箱即用 | 未安装 .NET 8 Desktop Runtime 的电脑 |
-| `TrayCleaner-v1.0.0-win-x64-portable.zip` | 体积小巧（依赖系统运行时） | 已安装 .NET 8 Desktop Runtime 的电脑 |
+| `TrayCleaner-v1.0.1-win-x64-standalone.zip` | 内置 .NET 运行时，开箱即用 | 未安装 .NET 8 Desktop Runtime 的电脑 |
+| `TrayCleaner-v1.0.1-win-x64-portable.zip` | 体积小巧（依赖系统运行时） | 已安装 .NET 8 Desktop Runtime 的电脑 |
 
 1. 解压压缩包到任意固定目录。
 2. 双击运行 `TrayCleaner.exe`。

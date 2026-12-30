@@ -15,6 +15,7 @@
     <sys:String x:Key="Str_SummaryFormat">{0} tray icons · {1} hidden</sys:String>
     <sys:String x:Key="Str_SummaryDisconnected">Not connected to Explorer. Click Refresh to retry.</sys:String>
     <sys:String x:Key="Str_SummaryAttachFailed">Could not attach to Explorer taskbar (check security software).</sys:String>
+    <sys:String x:Key="Str_SummaryAttachFailedMotw">TrayHook.dll is blocked by Windows (Mark of the Web). Right-click → Properties → Unblock and retry.</sys:String>
 
     <sys:String x:Key="Str_FilterAll">All</sys:String>
     <sys:String x:Key="Str_FilterVisible">Visible</sys:String>
