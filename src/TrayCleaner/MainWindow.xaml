@@ -20,7 +20,8 @@
             <StackPanel />
         </ItemsPanelTemplate>
         <ItemsPanelTemplate x:Key="GridItemsPanel">
-            <WrapPanel Orientation="Horizontal" />
+            <UniformGrid Columns="{Binding GridColumns, RelativeSource={RelativeSource AncestorType=Window}}"
+                         VerticalAlignment="Top" />
         </ItemsPanelTemplate>
 
         <!-- List Row Card Template -->
@@ -115,12 +116,11 @@
 
         <!-- Grid Tile Card Template -->
         <DataTemplate x:Key="GridItemTemplate">
-            <Border Width="202"
-                    Height="110"
+            <Border Height="110"
                     CornerRadius="10"
                     BorderThickness="1"
                     Padding="13,12"
-                    Margin="0,0,8,8"
+                    Margin="4"
                     ToolTip="{Binding CardTooltip}">
                 <Border.Style>
                     <Style TargetType="Border">
@@ -601,9 +601,11 @@
 
             <!-- Icon List / Grid -->
             <Grid Grid.Row="4">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                <ScrollViewer x:Name="IconScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,0,4,0">
+                              Padding="0,0,6,0"
+                              SizeChanged="IconScrollViewer_SizeChanged">
                     <ItemsControl x:Name="IconList"
                                   ItemsPanel="{StaticResource ListItemsPanel}"
                                   ItemTemplate="{StaticResource ListItemTemplate}" />

@@ -58,6 +58,15 @@ public partial class MainWindow : Window
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr hObject);
 
+    public static readonly DependencyProperty GridColumnsProperty =
+        DependencyProperty.Register(nameof(GridColumns), typeof(int), typeof(MainWindow), new PropertyMetadata(3));
+
+    public int GridColumns
+    {
+        get => (int)GetValue(GridColumnsProperty);
+        set => SetValue(GridColumnsProperty, value);
+    }
+
     private readonly App _app;
     private readonly List<TrayIconItem> _allItems = new();
     private readonly ObservableCollection<TrayIconItem> _filteredItems = new();
@@ -155,13 +164,43 @@ public partial class MainWindow : Window
         bool isGrid = string.Equals(layout, "grid", StringComparison.OrdinalIgnoreCase);
         IconList.ItemsPanel = (ItemsPanelTemplate)FindResource(isGrid ? "GridItemsPanel" : "ListItemsPanel");
         IconList.ItemTemplate = (DataTemplate)FindResource(isGrid ? "GridItemTemplate" : "ListItemTemplate");
+        IconList.Margin = isGrid ? new Thickness(-4, -4, -4, 0) : new Thickness(0);
         ViewListRadio.IsChecked = !isGrid;
         ViewGridRadio.IsChecked = isGrid;
+
+        if (isGrid)
+        {
+            UpdateGridColumns();
+        }
 
         if (save)
         {
             _app.ConfigService.Config.ViewLayout = isGrid ? "grid" : "list";
             _app.ConfigService.Save();
+        }
+    }
+
+    private void IconScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (ViewGridRadio.IsChecked == true)
+        {
+            UpdateGridColumns();
+        }
+    }
+
+    private void UpdateGridColumns()
+    {
+        double width = IconScrollViewer.ViewportWidth > 0
+            ? IconScrollViewer.ViewportWidth
+            : IconScrollViewer.ActualWidth;
+        if (width <= 0) return;
+
+        // Subtract right padding and keep cards comfortably wide (~198px+ per tile)
+        double usable = Math.Max(0, width - 6.0);
+        int cols = Math.Max(2, (int)Math.Floor((usable + 8.0) / 206.0));
+        if (GridColumns != cols)
+        {
+            GridColumns = cols;
         }
     }
 
