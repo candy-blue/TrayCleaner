@@ -17,6 +17,7 @@ public partial class App : Application
     private NotifyIcon? _notifyIcon;
     private ToolStripMenuItem? _menuOpen;
     private ToolStripMenuItem? _menuRestoreAll;
+    private ToolStripMenuItem? _menuCheckUpdate;
     private ToolStripMenuItem? _menuExit;
     private System.Drawing.Icon? _trayIconHandle;
     private TaskbarCreatedWatcher? _taskbarWatcher;
@@ -25,6 +26,7 @@ public partial class App : Application
     public PipeClient PipeClient { get; } = new();
     public HookInjector HookInjector { get; private set; } = null!;
     public ConfigService ConfigService { get; } = new();
+    public UpdateService UpdateService { get; } = new();
     public bool IsShuttingDown { get; private set; }
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -58,6 +60,21 @@ public partial class App : Application
         }
 
         await _mainWindow.InitializeAndRefreshAsync(broadcastIfEmpty: true);
+
+        if (ConfigService.Config.AutoCheckUpdates)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(3000);
+                if (!IsShuttingDown && _mainWindow != null)
+                {
+                    await Dispatcher.InvokeAsync(async () =>
+                    {
+                        await _mainWindow.CheckForUpdatesAsync(userInitiated: false);
+                    });
+                }
+            });
+        }
     }
 
     private void SetupTrayIcon()
@@ -71,10 +88,17 @@ public partial class App : Application
             if (_mainWindow != null)
                 await _mainWindow.RestoreAllAsync();
         });
+        _menuCheckUpdate = new ToolStripMenuItem(LocalizationService.Get("Str_TrayCheckUpdate"), null, async (_, _) =>
+        {
+            ShowMainWindow();
+            if (_mainWindow != null)
+                await _mainWindow.CheckForUpdatesAsync(userInitiated: true);
+        });
         _menuExit = new ToolStripMenuItem(LocalizationService.Get("Str_TrayExit"), null, async (_, _) => await ExitApplicationAsync());
 
         menu.Items.Add(_menuOpen);
         menu.Items.Add(_menuRestoreAll);
+        menu.Items.Add(_menuCheckUpdate);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_menuExit);
 
@@ -97,6 +121,7 @@ public partial class App : Application
         }
         if (_menuOpen != null) _menuOpen.Text = LocalizationService.Get("Str_TrayOpen");
         if (_menuRestoreAll != null) _menuRestoreAll.Text = LocalizationService.Get("Str_TrayRestoreAll");
+        if (_menuCheckUpdate != null) _menuCheckUpdate.Text = LocalizationService.Get("Str_TrayCheckUpdate");
         if (_menuExit != null) _menuExit.Text = LocalizationService.Get("Str_TrayExit");
     }
 

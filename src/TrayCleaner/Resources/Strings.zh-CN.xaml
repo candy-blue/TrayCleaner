@@ -56,4 +56,21 @@
     <sys:String x:Key="Str_ErrSetHook">SetWindowsHookExW 注入失败（请检查权限或安全软件拦截）。</sys:String>
 
     <sys:String x:Key="Str_UnknownWindowFormat">窗口 0x{0:X}</sys:String>
+
+    <sys:String x:Key="Str_ViewListTooltip">列表布局</sys:String>
+    <sys:String x:Key="Str_ViewGridTooltip">网格布局</sys:String>
+
+    <sys:String x:Key="Str_CheckUpdate">检查更新</sys:String>
+    <sys:String x:Key="Str_CheckingUpdate">正在检查更新...</sys:String>
+    <sys:String x:Key="Str_UpToDateFormat">当前已是最新版本 (v{0})</sys:String>
+    <sys:String x:Key="Str_UpdateAvailableFormat">发现新版本 {0}</sys:String>
+    <sys:String x:Key="Str_UpdateNow">立即更新</sys:String>
+    <sys:String x:Key="Str_UpdateDetails">更新日志</sys:String>
+    <sys:String x:Key="Str_UpdateDownloadingFormat">正在下载更新... {0}%</sys:String>
+    <sys:String x:Key="Str_UpdateVerifying">正在校验文件...</sys:String>
+    <sys:String x:Key="Str_UpdateApplying">正在安装更新并重启...</sys:String>
+    <sys:String x:Key="Str_UpdateFailedFormat">更新失败：{0}</sys:String>
+    <sys:String x:Key="Str_UpdateCheckFailedFormat">检查更新失败：{0}</sys:String>
+    <sys:String x:Key="Str_UpdateReadOnlyDir">当前程序目录无写入权限，将打开下载页面手动更新。</sys:String>
+    <sys:String x:Key="Str_TrayCheckUpdate">检查更新</sys:String>
 </ResourceDictionary>

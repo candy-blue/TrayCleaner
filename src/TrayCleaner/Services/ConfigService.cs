@@ -38,6 +38,8 @@ public sealed class AppConfig
     public List<HiddenIconRule> HiddenItems { get; set; } = new();
     public bool RestoreOnExit { get; set; } = true;
     public string Language { get; set; } = string.Empty;
+    public string ViewLayout { get; set; } = "list";
+    public bool AutoCheckUpdates { get; set; } = true;
 }
 
 public sealed class ConfigService

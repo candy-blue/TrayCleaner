@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using TrayCleaner.Models;
@@ -45,6 +47,9 @@ public partial class MainWindow : Window
     private ConnectionState _connState = ConnectionState.Connecting;
     private FilterMode _filterMode = FilterMode.All;
     private string? _lastErrorMessage;
+    private UpdateInfo? _pendingUpdate;
+    private bool _isCheckingUpdate;
+    private bool _isDownloadingUpdate;
     private bool _isInitialized;
 
     public MainWindow(App app)
@@ -57,11 +62,13 @@ public partial class MainWindow : Window
         AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
         RestoreOnExitCheck.IsChecked = _app.ConfigService.Config.RestoreOnExit;
 
+        ApplyLayout(_app.ConfigService.Config.ViewLayout, save: false);
         SyncLanguageButtons();
         LocalizationService.LanguageChanged += OnLanguageChanged;
         _isInitialized = true;
         UpdateFilterLabels();
         UpdateConnectionBadge();
+        UpdateVersionButtonLabel();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -110,6 +117,45 @@ public partial class MainWindow : Window
         UpdateConnectionBadge();
         UpdateFilterLabels();
         UpdateSummary();
+        UpdateVersionButtonLabel();
+        if (_pendingUpdate != null && !_isDownloadingUpdate)
+        {
+            UpdateBannerText.Text = LocalizationService.Format("Str_UpdateAvailableFormat", _pendingUpdate.TagName);
+        }
+    }
+
+    private void UpdateVersionButtonLabel()
+    {
+        if (!_isInitialized) return;
+        var ver = UpdateService.GetCurrentVersionString();
+        CheckUpdateButton.Content = _isCheckingUpdate
+            ? LocalizationService.Get("Str_CheckingUpdate")
+            : $"v{ver} · {LocalizationService.Get("Str_CheckUpdate")}";
+    }
+
+    private void ApplyLayout(string? layout, bool save)
+    {
+        bool isGrid = string.Equals(layout, "grid", StringComparison.OrdinalIgnoreCase);
+        IconList.ItemsPanel = (ItemsPanelTemplate)FindResource(isGrid ? "GridItemsPanel" : "ListItemsPanel");
+        IconList.ItemTemplate = (DataTemplate)FindResource(isGrid ? "GridItemTemplate" : "ListItemTemplate");
+        ViewListRadio.IsChecked = !isGrid;
+        ViewGridRadio.IsChecked = isGrid;
+
+        if (save)
+        {
+            _app.ConfigService.Config.ViewLayout = isGrid ? "grid" : "list";
+            _app.ConfigService.Save();
+        }
+    }
+
+    private void ViewListRadio_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyLayout("list", save: true);
+    }
+
+    private void ViewGridRadio_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyLayout("grid", save: true);
     }
 
     private void LangZhBtn_Click(object sender, RoutedEventArgs e)
@@ -433,5 +479,144 @@ public partial class MainWindow : Window
     {
         _app.ConfigService.Config.RestoreOnExit = RestoreOnExitCheck.IsChecked == true;
         _app.ConfigService.Save();
+    }
+
+    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        await CheckForUpdatesAsync(userInitiated: true);
+    }
+
+    public async Task CheckForUpdatesAsync(bool userInitiated)
+    {
+        if (_isCheckingUpdate || _isDownloadingUpdate) return;
+        _isCheckingUpdate = true;
+        CheckUpdateButton.IsEnabled = false;
+        UpdateVersionButtonLabel();
+        try
+        {
+            var info = await _app.UpdateService.CheckForUpdateAsync();
+            if (info.IsUpdateAvailable)
+            {
+                _pendingUpdate = info;
+                UpdateBannerText.Text = LocalizationService.Format("Str_UpdateAvailableFormat", info.TagName);
+                UpdateProgressBar.Visibility = Visibility.Collapsed;
+                UpdateNowButton.IsEnabled = true;
+                ReleaseNotesButton.Visibility = string.IsNullOrEmpty(info.HtmlUrl) ? Visibility.Collapsed : Visibility.Visible;
+                UpdateBanner.Visibility = Visibility.Visible;
+            }
+            else if (userInitiated)
+            {
+                System.Windows.MessageBox.Show(
+                    LocalizationService.Format("Str_UpToDateFormat", UpdateService.GetCurrentVersionString()),
+                    LocalizationService.Get("Str_AppName", "TrayCleaner"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (userInitiated)
+            {
+                System.Windows.MessageBox.Show(
+                    LocalizationService.Format("Str_UpdateCheckFailedFormat", ex.Message),
+                    LocalizationService.Get("Str_AppName", "TrayCleaner"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            _isCheckingUpdate = false;
+            CheckUpdateButton.IsEnabled = true;
+            UpdateVersionButtonLabel();
+        }
+    }
+
+    private async void UpdateNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate == null || _isDownloadingUpdate) return;
+
+        var targetDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+        if (!UpdateService.IsDirectoryWritable(targetDir))
+        {
+            System.Windows.MessageBox.Show(
+                LocalizationService.Get("Str_UpdateReadOnlyDir"),
+                LocalizationService.Get("Str_AppName", "TrayCleaner"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            OpenUrl(_pendingUpdate.HtmlUrl);
+            return;
+        }
+
+        _isDownloadingUpdate = true;
+        UpdateNowButton.IsEnabled = false;
+        DismissUpdateButton.IsEnabled = false;
+        UpdateProgressBar.Value = 0;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateBannerText.Text = LocalizationService.Format("Str_UpdateDownloadingFormat", 0);
+
+        try
+        {
+            var progress = new Progress<int>(pct =>
+            {
+                UpdateProgressBar.Value = pct;
+                UpdateBannerText.Text = LocalizationService.Format("Str_UpdateDownloadingFormat", pct);
+            });
+
+            var extractedDir = await _app.UpdateService.DownloadAndExtractAsync(
+                _pendingUpdate,
+                progress,
+                onVerifying: () => Dispatcher.Invoke(() =>
+                {
+                    UpdateBannerText.Text = LocalizationService.Get("Str_UpdateVerifying");
+                }));
+
+            UpdateBannerText.Text = LocalizationService.Get("Str_UpdateApplying");
+            _app.UpdateService.StartApplyScript(extractedDir, targetDir, Environment.ProcessId);
+            await _app.ExitApplicationAsync();
+        }
+        catch (Exception ex)
+        {
+            _isDownloadingUpdate = false;
+            UpdateNowButton.IsEnabled = true;
+            DismissUpdateButton.IsEnabled = true;
+            UpdateProgressBar.Visibility = Visibility.Collapsed;
+            UpdateBannerText.Text = LocalizationService.Format("Str_UpdateAvailableFormat", _pendingUpdate.TagName);
+            System.Windows.MessageBox.Show(
+                LocalizationService.Format("Str_UpdateFailedFormat", ex.Message),
+                LocalizationService.Get("Str_AppName", "TrayCleaner"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private void ReleaseNotesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate != null)
+        {
+            OpenUrl(_pendingUpdate.HtmlUrl);
+        }
+    }
+
+    private void DismissUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private static void OpenUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = url,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore browser launch errors
+        }
     }
 }

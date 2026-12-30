@@ -23,7 +23,8 @@
 - **状态持久保持**：即使目标程序后续更新图标或提示文字（`NIM_MODIFY`），仍会保持隐藏状态；`explorer.exe` 重启后自动重连并恢复你手动勾选的隐藏项。
 - **无自动隐藏规则干扰**：仅记住你手动勾选隐藏的图标，配置保存在 `%AppData%\TrayCleaner\config.json`。
 - **双语界面实时切换**：内置 **中文 / English**，首次启动自动跟随系统语言，右上角 `中 / EN` 一键即时切换。
-- **清爽现代界面**：支持 **全部 / 显示中 / 已隐藏** 分段筛选、关键词搜索与一键清空、一键全部恢复、悬停查看完整提示与程序路径。
+- **清爽现代界面**：支持 **列表 / 网格布局切换**（记住上次选择）、**全部 / 显示中 / 已隐藏** 分段筛选、关键词搜索与一键清空、一键全部恢复、悬停查看完整提示与程序路径。
+- **自动检查与一键更新**：启动时静默检查 GitHub Releases 最新版本，支持在底部或托盘右键手动“检查更新”，自动匹配 `standalone` / `portable` 安装包并校验 SHA256，下载后自动替换并重启。
 - **安全退出与开机自启**：默认开启“退出时恢复隐藏图标”，退出时干净卸载 `TrayHook.dll`；支持开机自启。
 
 ## 下载与使用 / Download & Usage
@@ -32,8 +33,8 @@
 
 | 安装包 | 特点 | 适用场景 |
 | :--- | :--- | :--- |
-| `TrayCleaner-v1.0.1-win-x64-standalone.zip` | 内置 .NET 运行时，开箱即用 | 未安装 .NET 8 Desktop Runtime 的电脑 |
-| `TrayCleaner-v1.0.1-win-x64-portable.zip` | 体积小巧（依赖系统运行时） | 已安装 .NET 8 Desktop Runtime 的电脑 |
+| `TrayCleaner-v1.0.2-win-x64-standalone.zip` | 内置 .NET 运行时，开箱即用 | 未安装 .NET 8 Desktop Runtime 的电脑 |
+| `TrayCleaner-v1.0.2-win-x64-portable.zip` | 体积小巧（依赖系统运行时） | 已安装 .NET 8 Desktop Runtime 的电脑 |
 
 1. 解压压缩包到任意固定目录。
 2. 双击运行 `TrayCleaner.exe`。

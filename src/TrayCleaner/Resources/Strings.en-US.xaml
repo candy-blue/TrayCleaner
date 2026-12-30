@@ -56,4 +56,21 @@
     <sys:String x:Key="Str_ErrSetHook">SetWindowsHookExW failed (check permissions or security software).</sys:String>
 
     <sys:String x:Key="Str_UnknownWindowFormat">Window 0x{0:X}</sys:String>
+
+    <sys:String x:Key="Str_ViewListTooltip">List layout</sys:String>
+    <sys:String x:Key="Str_ViewGridTooltip">Grid layout</sys:String>
+
+    <sys:String x:Key="Str_CheckUpdate">Check for updates</sys:String>
+    <sys:String x:Key="Str_CheckingUpdate">Checking for updates...</sys:String>
+    <sys:String x:Key="Str_UpToDateFormat">You are up to date (v{0})</sys:String>
+    <sys:String x:Key="Str_UpdateAvailableFormat">New version {0} available</sys:String>
+    <sys:String x:Key="Str_UpdateNow">Update Now</sys:String>
+    <sys:String x:Key="Str_UpdateDetails">Release Notes</sys:String>
+    <sys:String x:Key="Str_UpdateDownloadingFormat">Downloading update... {0}%</sys:String>
+    <sys:String x:Key="Str_UpdateVerifying">Verifying package...</sys:String>
+    <sys:String x:Key="Str_UpdateApplying">Installing update and restarting...</sys:String>
+    <sys:String x:Key="Str_UpdateFailedFormat">Update failed: {0}</sys:String>
+    <sys:String x:Key="Str_UpdateCheckFailedFormat">Update check failed: {0}</sys:String>
+    <sys:String x:Key="Str_UpdateReadOnlyDir">App folder is not writable. Opening release page for manual download.</sys:String>
+    <sys:String x:Key="Str_TrayCheckUpdate">Check for Updates</sys:String>
 </ResourceDictionary>
