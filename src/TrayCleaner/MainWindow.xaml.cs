@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -40,6 +42,21 @@ public partial class MainWindow : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr hObject);
 
     private readonly App _app;
     private readonly List<TrayIconItem> _allItems = new();
@@ -304,7 +321,12 @@ public partial class MainWindow : Window
                 var seeded = await Task.Run(Win10TrayEnumerator.Enumerate);
                 seeded.RemoveAll(i => i.Pid == ownPid);
                 await _app.PipeClient.SeedIconsAsync(seeded);
+                // Also scan both Win10 toolbars directly inside explorer.exe to recover any TBSTATE_HIDDEN icons
+                await _app.PipeClient.ScanToolbarAsync();
             }
+
+            // Re-seed saved hidden icons that still have a live matching window (covers Win10/Win11 restarts & upgrades)
+            await TrySeedSavedHiddenHwndsAsync();
 
             var live = await _app.PipeClient.ListIconsAsync();
             if (broadcastIfEmpty && live.Count(i => i.Pid != ownPid) == 0)
@@ -323,6 +345,7 @@ public partial class MainWindow : Window
                 }
             }
 
+            bool configDirty = false;
             _allItems.Clear();
             foreach (var dto in live)
             {
@@ -343,6 +366,17 @@ public partial class MainWindow : Window
                     IconSource = IconExtractor.DecodeOrFallback(dto.IconBgraBase64, dto.ExePath)
                 };
 
+                // Hydrate GUID from persisted rule if discovered via toolbar scan (which lacks GUID)
+                if (!item.HasGuid)
+                {
+                    var guidRule = _app.ConfigService.FindRuleForGuidHydration(item);
+                    if (guidRule != null)
+                    {
+                        item.HasGuid = true;
+                        item.Guid = guidRule.Guid;
+                    }
+                }
+
                 // Apply persisted user choice if not already hidden
                 if (!item.IsHidden && _app.ConfigService.ShouldHide(item))
                 {
@@ -350,7 +384,17 @@ public partial class MainWindow : Window
                     if (ok) item.IsHidden = true;
                 }
 
+                if (item.IsHidden && _app.ConfigService.UpdateRuleMetadata(item))
+                {
+                    configDirty = true;
+                }
+
                 _allItems.Add(item);
+            }
+
+            if (configDirty)
+            {
+                _app.ConfigService.Save();
             }
 
             ApplyFilter();
@@ -362,6 +406,66 @@ public partial class MainWindow : Window
         finally
         {
             RefreshButton.IsEnabled = true;
+        }
+    }
+
+    private async Task TrySeedSavedHiddenHwndsAsync()
+    {
+        var saved = _app.ConfigService.Config.HiddenItems;
+        if (saved.Count == 0) return;
+
+        var toSeed = new List<PipeIconDto>();
+        foreach (var rule in saved)
+        {
+            if (rule.LastHwnd == 0) continue;
+            var hwnd = new IntPtr(unchecked((long)rule.LastHwnd));
+            if (!IsWindow(hwnd)) continue;
+
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == 0 || pid == (uint)Environment.ProcessId) continue;
+
+            var exePath = QueryProcessPath(pid);
+            var exeName = !string.IsNullOrEmpty(exePath) ? Path.GetFileName(exePath) : string.Empty;
+            if (!string.IsNullOrEmpty(rule.ExeName) && !string.IsNullOrEmpty(exeName) &&
+                !rule.ExeName.Equals(exeName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue; // HWND was reused by a different process
+            }
+
+            toSeed.Add(new PipeIconDto
+            {
+                Hwnd = rule.LastHwnd,
+                UId = rule.UId,
+                HasGuid = !string.IsNullOrEmpty(rule.Guid),
+                Guid = rule.Guid,
+                Pid = pid,
+                ExePath = !string.IsNullOrEmpty(exePath) ? exePath : rule.ExePath,
+                ExeName = !string.IsNullOrEmpty(exeName) ? exeName : rule.ExeName,
+                Tooltip = rule.Tooltip,
+                IsHidden = true
+            });
+        }
+
+        if (toSeed.Count > 0)
+        {
+            await _app.PipeClient.SeedIconsAsync(toSeed);
+        }
+    }
+
+    private static string QueryProcessPath(uint pid)
+    {
+        const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        var hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == IntPtr.Zero) return string.Empty;
+        try
+        {
+            var sb = new StringBuilder(512);
+            uint size = (uint)sb.Capacity;
+            return QueryFullProcessImageNameW(hProc, 0, sb, ref size) ? sb.ToString(0, (int)size) : string.Empty;
+        }
+        finally
+        {
+            CloseHandle(hProc);
         }
     }
 
@@ -418,6 +522,16 @@ public partial class MainWindow : Window
         {
             if (_connState == ConnectionState.Connected)
             {
+                if (Win10TrayEnumerator.IsSupportedOs)
+                {
+                    await _app.PipeClient.ScanToolbarAsync();
+                }
+
+                foreach (var item in _allItems.Where(i => i.IsHidden))
+                {
+                    await _app.PipeClient.SetHiddenAsync(item.Hwnd, item.UId, item.HasGuid, item.Guid, false);
+                }
+
                 await _app.PipeClient.UnhideAllAsync();
             }
             _app.ConfigService.ClearHidden();
@@ -426,6 +540,11 @@ public partial class MainWindow : Window
                 item.IsHidden = false;
             }
             ApplyFilter();
+
+            if (_connState == ConnectionState.Connected)
+            {
+                await InitializeAndRefreshAsync(broadcastIfEmpty: false);
+            }
         }
         catch (Exception ex)
         {

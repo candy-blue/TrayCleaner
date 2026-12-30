@@ -412,6 +412,10 @@ static void HandleApplyHidden(HWND hTrayWnd, DispatchHideRequest* req) {
         std::lock_guard<std::mutex> lock(g_mutex);
         int idx = FindIconIndexLocked(req->hwnd, req->uID, req->hasGuid, req->guidItem);
         if (idx >= 0) {
+            if (req->hasGuid && !IsZeroGuid(req->guidItem) && !g_icons[idx].hasGuid) {
+                g_icons[idx].hasGuid = true;
+                g_icons[idx].guidItem = req->guidItem;
+            }
             g_icons[idx].isHidden = req->hidden;
             snapshot = g_icons[idx];
             found = true;
@@ -557,6 +561,107 @@ static void HandleCheckToolbar(HWND hTrayWnd, DispatchCheckToolbarRequest* req) 
     ScanToolbarForTip(hOverflowToolbar, req->tipMatch, req->inOverflowVisible, req->inOverflowHidden);
 }
 
+struct TRAYDATA64 {
+    HWND  hwnd;
+    UINT  uID;
+    UINT  uCallbackMessage;
+    DWORD Reserved[2];
+    HICON hIcon;
+};
+
+static bool SafeReadTrayData64(DWORD_PTR dwData, HWND& outHwnd, UINT& outUid, HICON& outIcon) {
+    outHwnd = nullptr;
+    outUid = 0;
+    outIcon = nullptr;
+    if (dwData <= 0x10000) return false;
+    __try {
+        const TRAYDATA64* pData = reinterpret_cast<const TRAYDATA64*>(dwData);
+        HWND h = pData->hwnd;
+        UINT u = pData->uID;
+        HICON ico = pData->hIcon;
+        if (!h || !IsWindow(h)) return false;
+        outHwnd = h;
+        outUid = u;
+        outIcon = ico;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outHwnd = nullptr;
+        outUid = 0;
+        outIcon = nullptr;
+        return false;
+    }
+}
+
+static void ScanToolbarIntoIcons(HWND hToolbar, std::vector<IconRecord>& discovered) {
+    if (!hToolbar || !IsWindow(hToolbar)) return;
+    LRESULT count = SendMessageW(hToolbar, TB_BUTTONCOUNT, 0, 0);
+    if (count <= 0 || count > 512) return;
+
+    for (LRESULT i = 0; i < count; ++i) {
+        TBBUTTON btn = {};
+        if (!SendMessageW(hToolbar, TB_GETBUTTON, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&btn))) {
+            continue;
+        }
+        HWND targetHwnd = nullptr;
+        UINT uID = 0;
+        HICON hIcon = nullptr;
+        if (!SafeReadTrayData64(btn.dwData, targetHwnd, uID, hIcon)) {
+            continue;
+        }
+
+        IconRecord rec;
+        rec.hwnd = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(targetHwnd));
+        rec.uID = uID;
+        rec.isHidden = (btn.fsState & TBSTATE_HIDDEN) != 0;
+        rec.lastSeenTick = GetTickCount64();
+
+        wchar_t text[512] = {};
+        if (SafeReadButtonText(hToolbar, btn, text, _countof(text))) {
+            rec.tooltip = text;
+        }
+
+        QueryProcessInfo(targetHwnd, rec.pid, rec.exePath, rec.exeName);
+        if (hIcon) {
+            rec.iconBase64 = ExtractIconBgraBase64(hIcon);
+        }
+
+        discovered.push_back(std::move(rec));
+    }
+}
+
+static int HandleScanToolbar(HWND hTrayWnd) {
+    std::vector<IconRecord> discovered;
+
+    HWND hTrayNotify = FindWindowExW(hTrayWnd, nullptr, L"TrayNotifyWnd", nullptr);
+    HWND hSysPager = hTrayNotify ? FindWindowExW(hTrayNotify, nullptr, L"SysPager", nullptr) : nullptr;
+    HWND hTaskbarToolbar = hSysPager ? FindWindowExW(hSysPager, nullptr, L"ToolbarWindow32", nullptr) : nullptr;
+    ScanToolbarIntoIcons(hTaskbarToolbar, discovered);
+
+    HWND hOverflowWnd = FindWindowW(L"NotifyIconOverflowWindow", nullptr);
+    HWND hOverflowToolbar = hOverflowWnd ? FindWindowExW(hOverflowWnd, nullptr, L"ToolbarWindow32", nullptr) : nullptr;
+    ScanToolbarIntoIcons(hOverflowToolbar, discovered);
+
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (auto& d : discovered) {
+        int idx = FindIconIndexLocked(d.hwnd, d.uID, false, {});
+        if (idx < 0) {
+            d.id = g_nextIconId++;
+            g_icons.push_back(std::move(d));
+        } else {
+            IconRecord& rec = g_icons[idx];
+            if (d.isHidden) rec.isHidden = true;
+            if (rec.pid == 0 && d.pid != 0) rec.pid = d.pid;
+            if (rec.exePath.empty() && !d.exePath.empty()) rec.exePath = std::move(d.exePath);
+            if (rec.exeName.empty() && !d.exeName.empty()) rec.exeName = std::move(d.exeName);
+            if (rec.tooltip.empty() && !d.tooltip.empty()) rec.tooltip = std::move(d.tooltip);
+            if (rec.iconBase64.empty() && !d.iconBase64.empty()) rec.iconBase64 = std::move(d.iconBase64);
+            rec.lastSeenTick = d.lastSeenTick;
+        }
+    }
+
+    return static_cast<int>(discovered.size());
+}
+
 static LRESULT CALLBACK TraySubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR) {
     if (uMsg == g_msgDispatch) {
         switch (static_cast<DispatchOp>(wParam)) {
@@ -575,6 +680,8 @@ static LRESULT CALLBACK TraySubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                     HandleCheckToolbar(hwnd, reinterpret_cast<DispatchCheckToolbarRequest*>(lParam));
                 }
                 return 1;
+            case DispatchOp::ScanToolbar:
+                return HandleScanToolbar(hwnd);
             default:
                 break;
         }
@@ -750,11 +857,13 @@ static void SeedIconsFromJson(const std::string& reqJson) {
         uint64_t hwndVal = 0;
         uint64_t uidVal = 0;
         bool hasGuid = false;
+        bool isHidden = false;
         std::string guidStr, exePathUtf8, exeNameUtf8, tooltipUtf8, iconB64;
 
         JsonGetUInt64(obj, "hwnd", hwndVal);
         JsonGetUInt64(obj, "uId", uidVal);
         JsonGetBool(obj, "hasGuid", hasGuid);
+        JsonGetBool(obj, "isHidden", isHidden);
         JsonGetString(obj, "guid", guidStr);
         JsonGetString(obj, "exePath", exePathUtf8);
         JsonGetString(obj, "exeName", exeNameUtf8);
@@ -777,6 +886,7 @@ static void SeedIconsFromJson(const std::string& reqJson) {
             rec.uID = static_cast<uint32_t>(uidVal);
             rec.hasGuid = hasGuid;
             rec.guidItem = guid;
+            rec.isHidden = isHidden;
             DWORD pid = 0;
             GetWindowThreadProcessId(h, &pid);
             rec.pid = pid;
@@ -788,6 +898,11 @@ static void SeedIconsFromJson(const std::string& reqJson) {
             g_icons.push_back(std::move(rec));
         } else {
             IconRecord& rec = g_icons[idx];
+            if (isHidden) rec.isHidden = true;
+            if (hasGuid && !rec.hasGuid) {
+                rec.hasGuid = true;
+                rec.guidItem = guid;
+            }
             if (rec.exePath.empty() && !exePathUtf8.empty()) rec.exePath = Utf8ToWide(exePathUtf8);
             if (rec.exeName.empty() && !exeNameUtf8.empty()) rec.exeName = Utf8ToWide(exeNameUtf8);
             if (rec.tooltip.empty() && !tooltipUtf8.empty()) rec.tooltip = Utf8ToWide(tooltipUtf8);
@@ -816,6 +931,24 @@ static std::string HandleCommand(const std::string& req, bool& outShouldExitPipe
     if (cmd == "SEED") {
         SeedIconsFromJson(req);
         return "{\"ok\":true}";
+    }
+
+    if (cmd == "SCAN_TOOLBAR") {
+        HWND tray = g_hTrayWnd;
+        if (!tray || !IsWindow(tray)) {
+            return "{\"ok\":false,\"error\":\"tray window unavailable\"}";
+        }
+        DWORD_PTR count = 0;
+        LRESULT sent = SendMessageTimeoutW(
+            tray, g_msgDispatch,
+            static_cast<WPARAM>(DispatchOp::ScanToolbar),
+            0, SMTO_ABORTIFHUNG, 4000, &count);
+        if (!sent) {
+            return "{\"ok\":false,\"error\":\"dispatch timeout\"}";
+        }
+        char buf[128];
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"count\":%llu}", static_cast<unsigned long long>(count));
+        return buf;
     }
 
     if (cmd == "SET_HIDDEN") {

@@ -7,8 +7,10 @@ namespace TrayCleaner.Services;
 public sealed class HiddenIconRule
 {
     public string ExeName { get; set; } = string.Empty;
+    public string ExePath { get; set; } = string.Empty;
     public string Guid { get; set; } = string.Empty;
     public uint UId { get; set; }
+    public ulong LastHwnd { get; set; }
     public string Tooltip { get; set; } = string.Empty;
 
     public bool Matches(TrayIconItem item)
@@ -110,12 +112,74 @@ public sealed class ConfigService
             Config.HiddenItems.Add(new HiddenIconRule
             {
                 ExeName = item.ExeName,
+                ExePath = item.ExePath,
                 Guid = item.HasGuid ? item.Guid : string.Empty,
                 UId = item.UId,
+                LastHwnd = item.Hwnd,
                 Tooltip = item.Tooltip
             });
         }
         Save();
+    }
+
+    public HiddenIconRule? FindRuleForGuidHydration(TrayIconItem item)
+    {
+        if (item.HasGuid || string.IsNullOrEmpty(item.ExeName))
+            return null;
+
+        var candidates = Config.HiddenItems
+            .Where(r => !string.IsNullOrEmpty(r.Guid) &&
+                        r.ExeName.Equals(item.ExeName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (candidates.Count == 0)
+            return null;
+
+        if (item.UId != 0)
+        {
+            var byUid = candidates.FirstOrDefault(r => r.UId == item.UId);
+            if (byUid != null) return byUid;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.Tooltip))
+        {
+            var firstLine = item.Tooltip.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "";
+            if (!string.IsNullOrEmpty(firstLine))
+            {
+                var byTip = candidates.FirstOrDefault(r =>
+                {
+                    var rf = r.Tooltip.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "";
+                    return !string.IsNullOrEmpty(rf) && rf.Equals(firstLine, StringComparison.OrdinalIgnoreCase);
+                });
+                if (byTip != null) return byTip;
+            }
+        }
+
+        return candidates.Count == 1 ? candidates[0] : null;
+    }
+
+    public bool UpdateRuleMetadata(TrayIconItem item)
+    {
+        var rule = Config.HiddenItems.FirstOrDefault(r => r.Matches(item));
+        if (rule == null) return false;
+
+        bool changed = false;
+        if (item.Hwnd != 0 && rule.LastHwnd != item.Hwnd)
+        {
+            rule.LastHwnd = item.Hwnd;
+            changed = true;
+        }
+        if (!string.IsNullOrEmpty(item.ExePath) && !string.Equals(rule.ExePath, item.ExePath, StringComparison.OrdinalIgnoreCase))
+        {
+            rule.ExePath = item.ExePath;
+            changed = true;
+        }
+        if (!string.IsNullOrEmpty(item.Tooltip) && rule.Tooltip != item.Tooltip)
+        {
+            rule.Tooltip = item.Tooltip;
+            changed = true;
+        }
+        return changed;
     }
 
     public void ClearHidden()

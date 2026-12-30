@@ -12,9 +12,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>TrayCleaner</AssemblyName>
     <RootNamespace>TrayCleaner</RootNamespace>
-    <Version>1.0.2</Version>
-    <AssemblyVersion>1.0.2.0</AssemblyVersion>
-    <FileVersion>1.0.2.0</FileVersion>
+    <Version>1.0.3</Version>
+    <AssemblyVersion>1.0.3.0</AssemblyVersion>
+    <FileVersion>1.0.3.0</FileVersion>
     <Product>TrayCleaner</Product>
     <Description>Lightweight Windows 10/11 System Tray Icon Manager</Description>
     <ApplicationIcon>Assets\TrayCleaner.ico</ApplicationIcon>

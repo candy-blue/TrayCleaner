@@ -131,7 +131,8 @@ public sealed class PipeClient
             exePath = i.ExePath,
             exeName = i.ExeName,
             tooltip = i.Tooltip,
-            iconBgraBase64 = i.IconBgraBase64
+            iconBgraBase64 = i.IconBgraBase64,
+            isHidden = i.IsHidden
         }).ToList();
 
         if (list.Count == 0) return true;
@@ -176,6 +177,21 @@ public sealed class PipeClient
         var resp = await SendRawAsync(new { cmd = "CHECK_TOOLBAR", tip }, 2000, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(resp)) return new ToolbarVisibilityResult();
         return JsonSerializer.Deserialize<ToolbarVisibilityResult>(resp, JsonOptions) ?? new ToolbarVisibilityResult();
+    }
+
+    public async Task<int> ScanToolbarAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var resp = await SendRawAsync(new { cmd = "SCAN_TOOLBAR" }, 3000, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(resp)) return 0;
+            using var doc = JsonDocument.Parse(resp);
+            return doc.RootElement.TryGetProperty("count", out var pCount) ? pCount.GetInt32() : 0;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     public async Task<bool> UninstallAsync(bool unhideAll, CancellationToken ct = default)

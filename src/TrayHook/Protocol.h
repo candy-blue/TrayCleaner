@@ -16,7 +16,8 @@ enum class DispatchOp : WPARAM {
     UnhideAll    = 2,
     Uninstall    = 3,
     SeedIcons    = 4,
-    CheckToolbar = 5
+    CheckToolbar = 5,
+    ScanToolbar  = 6
 };
 
 inline std::wstring GetPipeName() {
