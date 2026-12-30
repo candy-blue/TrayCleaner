@@ -1,0 +1,58 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <sys:String x:Key="Str_WindowTitle">TrayCleaner - System Tray Manager</sys:String>
+    <sys:String x:Key="Str_AppName">TrayCleaner</sys:String>
+    <sys:String x:Key="Str_AppSubtitle">Clean up taskbar and overflow tray icons</sys:String>
+
+    <sys:String x:Key="Str_StatusConnecting">Connecting</sys:String>
+    <sys:String x:Key="Str_StatusConnected">Connected</sys:String>
+    <sys:String x:Key="Str_StatusFailed">Failed</sys:String>
+    <sys:String x:Key="Str_StatusError">Error</sys:String>
+
+    <sys:String x:Key="Str_SummaryConnecting">Connecting to Explorer...</sys:String>
+    <sys:String x:Key="Str_SummaryFormat">{0} tray icons · {1} hidden</sys:String>
+    <sys:String x:Key="Str_SummaryDisconnected">Not connected to Explorer. Click Refresh to retry.</sys:String>
+    <sys:String x:Key="Str_SummaryAttachFailed">Could not attach to Explorer taskbar (check security software).</sys:String>
+
+    <sys:String x:Key="Str_FilterAll">All</sys:String>
+    <sys:String x:Key="Str_FilterVisible">Visible</sys:String>
+    <sys:String x:Key="Str_FilterHidden">Hidden</sys:String>
+
+    <sys:String x:Key="Str_SearchPlaceholder">Search by app name or tooltip...</sys:String>
+    <sys:String x:Key="Str_Refresh">Refresh</sys:String>
+    <sys:String x:Key="Str_RestoreAll">Restore All</sys:String>
+
+    <sys:String x:Key="Str_StateVisible">Visible</sys:String>
+    <sys:String x:Key="Str_StateHidden">Hidden</sys:String>
+    <sys:String x:Key="Str_HiddenBadge">Hidden</sys:String>
+
+    <sys:String x:Key="Str_EmptyTitle">No manageable tray icons found</sys:String>
+    <sys:String x:Key="Str_EmptyHint">Click Refresh to scan active system tray icons again.</sys:String>
+    <sys:String x:Key="Str_EmptySearchTitle">No matching tray icons</sys:String>
+    <sys:String x:Key="Str_EmptySearchHint">Try clearing the search query or switching filter tabs.</sys:String>
+
+    <sys:String x:Key="Str_AutoStart">Launch at startup</sys:String>
+    <sys:String x:Key="Str_RestoreOnExit">Restore hidden icons on exit</sys:String>
+    <sys:String x:Key="Str_FooterHint">Hides icons from both taskbar &amp; tray area</sys:String>
+
+    <sys:String x:Key="Str_TrayTooltip">TrayCleaner - System Tray Manager</sys:String>
+    <sys:String x:Key="Str_TrayOpen">Open Manager</sys:String>
+    <sys:String x:Key="Str_TrayRestoreAll">Restore All Icons</sys:String>
+    <sys:String x:Key="Str_TrayExit">Exit</sys:String>
+
+    <sys:String x:Key="Str_AlreadyRunning">TrayCleaner is already running. Open it from the system tray.</sys:String>
+    <sys:String x:Key="Str_ToggleFailedFormat">Could not update "{0}". The icon may have exited—try refreshing the list.</sys:String>
+    <sys:String x:Key="Str_OpFailedFormat">Operation failed: {0}</sys:String>
+    <sys:String x:Key="Str_RestoreFailedFormat">Restore failed: {0}</sys:String>
+
+    <sys:String x:Key="Str_ErrDllNotFound">TrayHook.dll not found. Please build the native hook module first.</sys:String>
+    <sys:String x:Key="Str_ErrNoTrayWnd">Windows taskbar window (Shell_TrayWnd) not found.</sys:String>
+    <sys:String x:Key="Str_ErrNoExplorerTid">Unable to retrieve explorer.exe taskbar thread ID.</sys:String>
+    <sys:String x:Key="Str_ErrLoadDll">Failed to load TrayHook.dll.</sys:String>
+    <sys:String x:Key="Str_ErrNoHookProc">Exported function HookProc not found.</sys:String>
+    <sys:String x:Key="Str_ErrSetHook">SetWindowsHookExW failed (check permissions or security software).</sys:String>
+
+    <sys:String x:Key="Str_UnknownWindowFormat">Window 0x{0:X}</sys:String>
+</ResourceDictionary>

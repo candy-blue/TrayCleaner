@@ -1,0 +1,3 @@
+LIBRARY TrayHook
+EXPORTS
+    HookProc

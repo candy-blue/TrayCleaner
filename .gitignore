@@ -1,0 +1,29 @@
+# Build outputs
+bin/
+obj/
+x64/
+x86/
+Debug/
+Release/
+dist/
+publish/
+
+# Visual Studio / IDE
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+*.VC.db
+*.VC.VC.opendb
+
+# Native artifacts & logs
+*.pdb
+*.iobj
+*.ipdb
+*.tlog
+*.log
+*.exp
+*.lib
+*.ilk
+*.lastbuildstate
